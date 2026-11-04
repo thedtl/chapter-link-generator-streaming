@@ -30,6 +30,16 @@ Run the focused, PDF-free range checks with `node --test test-chapter-ranges.cjs
 
 ## Citation formatting
 
+Edition retention: Short Display now keeps the observed edition alongside the
+title and optional volume, matching the full bibliography and footnote. English
+edition phrases use the existing CMS abbreviations; the same scan supplies other
+edition wording without an extra request. Missing editions remain absent, printing
+numbers are not editions, and title/series words do not establish one. Manual
+citation removal or replacement cannot restore an old scanned edition; manually
+edited Short Display and Footnote fields remain untouched. Edition text stays
+outside the scanned title's italics. The focused checks exercise the scan-to-field
+handoff and formatting, not new real-book reading accuracy.
+
 2026-10-23 follow-up: apply the same observed first-contributor boundary to the
 automatically filled full bibliography, not just Short Display. Later names stay
 in natural order, as do footnotes; explicit compound-name evidence resolves the

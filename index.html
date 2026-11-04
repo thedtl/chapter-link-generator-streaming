@@ -770,6 +770,7 @@
                 return {
                     heading: String(data.heading || '').trim(),
                     title: typeof data.title === 'string' ? data.title.trim() : '',
+                    edition: typeof data.edition === 'string' ? data.edition.trim() : '',
                     firstContributor: data.firstContributor || null,
                     source: data.source || 'worker',
                     note: data.note || ''
@@ -814,7 +815,7 @@
                 if (suggestion) {
                     const citation = normalizeAutoFilledCitation(suggestion, workerSuggestion.firstContributor);
                     citationInput.value = citation;
-                    markCitationAutoFilled(citation, sourceKey, workerSuggestion.firstContributor);
+                    markCitationAutoFilled(citation, sourceKey, workerSuggestion.firstContributor, workerSuggestion.edition);
                     if (titleRevision === citationTitleRevision) {
                         setScannedCitationTitle(citation, workerSuggestion.title, sourceKey);
                     }
@@ -839,8 +840,8 @@
             return fallbackCitation;
         }
 
-        function markCitationAutoFilled(citation, sourceKey, firstContributor = null) {
-            autoFilledCitation = { value: citation, sourceKey, firstContributor };
+        function markCitationAutoFilled(citation, sourceKey, firstContributor = null, edition = '') {
+            autoFilledCitation = { value: citation, sourceKey, firstContributor, edition };
         }
 
         function clearCitationAutoFillState() {
@@ -1503,9 +1504,9 @@
         function fillDerivedCitationFields(bibliography) {
             const footnoteInput = document.getElementById('footnoteCitation');
             const shortInput = document.getElementById('shortCitation');
-            const firstContributor = autoFilledCitation.sourceKey === document.getElementById('dropboxUrl').value.trim()
-                ? autoFilledCitation.firstContributor : null;
-            const variants = buildCitationVariantsFromBibliography(bibliography, firstContributor);
+            const observed = autoFilledCitation.sourceKey === document.getElementById('dropboxUrl').value.trim()
+                ? autoFilledCitation : {};
+            const variants = buildCitationVariantsFromBibliography(bibliography, observed.firstContributor, observed.edition);
 
             if ((!footnoteInput.value.trim() || footnoteInput.value === autoFilledDerivedCitations.footnote) && variants.footnote) {
                 footnoteInput.value = variants.footnote;
@@ -1518,7 +1519,7 @@
             }
         }
 
-        function buildCitationVariantsFromBibliography(bibliography, firstContributor = null) {
+        function buildCitationVariantsFromBibliography(bibliography, firstContributor = null, edition = '') {
             if (bibliography === FALLBACK_CITATION) {
                 return { footnote: FALLBACK_CITATION, short: FALLBACK_CITATION };
             }
@@ -1531,7 +1532,7 @@
 
             const footnoteAuthors = bibliographyAuthorsToFootnote(parts.authorText, firstContributor);
             const titleText = formatFormalCitationTitle(parts.titleText || '');
-            const footnotePublication = splitFootnotePublicationDetails(parts.publication);
+            const footnotePublication = splitFootnotePublicationDetails(parts.publication, edition);
             const footnoteDetails = normalizeFootnoteBookDetails(footnotePublication.details);
             const titleAndDetails = [
                 titleText,
@@ -1544,7 +1545,7 @@
                 titleAndImprint
             ].filter(Boolean).join(', ') + '.';
             const shortAuthors = formatShortDisplayCreators(parts.authorText, firstContributor);
-            const shortTitle = formatShortDisplayTitle(parts.titleText || '', footnotePublication.details);
+            const shortTitle = formatShortDisplayTitle(parts.titleText || '', footnotePublication.details, edition);
             const short = [shortAuthors, shortTitle].filter(Boolean).join('. ');
 
             return {
@@ -1868,7 +1869,7 @@
             }, '');
         }
 
-        function formatShortDisplayTitle(title, details = '') {
+        function formatShortDisplayTitle(title, details = '', observedEdition = '') {
             const titleVolumeDetail = extractTitleEmbeddedVolumeDetail(title);
             const titleForVolume = titleVolumeDetail.title || title;
             const detailVolumeTitle = titleVolumeDetail.marker
@@ -1883,7 +1884,29 @@
                 : baseTitle;
             const displayTitle = appendShortDisplayEditionPhrase(formatShortDisplayBilingualTitle(baseTitleWithVolumeTitle), details);
             const titleText = formatCitationTitle(displayTitle || '');
-            return [titleText, volumeMarker].filter(Boolean).join(', ');
+            const edition = shortDisplayEdition(details, observedEdition);
+            const editionAlreadyInTitle = edition && /[,;]/.test(titleText) &&
+                normalizeTitleComparison(titleText.split(/[,;]/).at(-1)) === normalizeTitleComparison(edition);
+            const punctuatedTitle = editionAlreadyInTitle && edition.endsWith('.') && !titleText.endsWith('.')
+                ? titleText + '.' : titleText;
+            return [punctuatedTitle, editionAlreadyInTitle ? '' : edition, volumeMarker].filter(Boolean).join(', ');
+        }
+
+        function shortDisplayEdition(details, observedEdition = '') {
+            const normalizedDetails = normalizeFormalEditionDetail(details);
+            const observed = typeof observedEdition === 'string'
+                ? trimTerminalPunctuation(normalizeFormalEditionDetail(observedEdition)) : '';
+            // The scan supplies edition identity in any language. Use it only
+            // while the current citation still contains that observed detail.
+            const literal = observed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            if (observed && new RegExp(`(^|[^\\p{L}\\p{N}])${literal}(?=$|[^\\p{L}\\p{N}])`, 'iu').test(normalizedDetails)) {
+                return normalizeFormalEditionDetail(observed);
+            }
+            // Old/manual citations can carry a standalone ordinary edition
+            // clause; never derive one from a title, imprint year or printing.
+            const clause = splitCitationSentences(normalizedDetails).flatMap(part => part.split(/\s*,\s*/))
+                .find(part => /^(?:(?:\d+(?:st|nd|rd|th)?|rev\.?|revised|expanded|updated|anniversary|and)\s+)+(?:ed\.?|edition)$/i.test(part));
+            return clause ? normalizeFormalEditionDetail(clause) : '';
         }
 
         function formatShortDisplayBilingualTitle(title) {
@@ -2356,8 +2379,8 @@
                 escapeHtml(text.slice(end));
         }
 
-        function splitFootnotePublicationDetails(publication) {
-            const sentences = splitCitationSentences(publication);
+        function splitFootnotePublicationDetails(publication, edition = '') {
+            const sentences = splitCitationSentences(publication, edition);
             if (sentences.length === 0) {
                 return { details: '', imprint: '' };
             }
@@ -2376,13 +2399,18 @@
             };
         }
 
-        function splitCitationSentences(text) {
+        function splitCitationSentences(text, edition = '') {
             const source = plainCitationText(text);
+            const observedEdition = typeof edition === 'string'
+                ? trimTerminalPunctuation(normalizeFormalEditionDetail(edition)) : '';
+            const editionStart = observedEdition ? source.toLocaleLowerCase().indexOf(observedEdition.toLocaleLowerCase()) : -1;
             const sentences = [];
             let start = 0;
 
             for (let index = 0; index < source.length; index++) {
                 if (source[index] !== '.' || !/\s/.test(source[index + 1] || '')) continue;
+                // A supplied edition such as "2. Auflage" is one detail.
+                if (editionStart >= 0 && index >= editionStart && index < editionStart + observedEdition.length) continue;
 
                 const sentence = source.slice(start, index + 1).trim();
                 if (isNonterminalCitationAbbreviation(sentence, source.slice(index + 1))) continue;

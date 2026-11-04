@@ -341,10 +341,11 @@ test('missing volumes stay absent even when a source filename supplies one', () 
     assert.equal(c.normalizeFormalVolumeDetail('Volume 2A3'), 'Volume 2A3', 'never truncate an unrecognized designation');
 });
 
-test('edition abbreviations retain qualifiers and punctuation in bibliography and note', () => {
+test('edition abbreviations retain qualifiers and punctuation in every citation line', () => {
     const { context: c } = formatter();
     for (const [observed, bibEdition, noteEdition] of [
         ['second edition', '2nd ed.', '2nd ed.'],
+        ['third edition', '3rd ed.', '3rd ed.'],
         ['20th anniversary edition', '20th anniversary ed.', '20th anniversary ed.'],
         ['revised edition', 'Rev. ed.', 'rev. ed.'],
         ['Expanded edition', 'Expanded ed.', 'expanded ed.'],
@@ -354,6 +355,60 @@ test('edition abbreviations retain qualifiers and punctuation in bibliography an
         assert.equal(bibliography, `Smith, Alex. A Book. ${bibEdition} London: Example Press, 2000.`);
         assert.equal(c.normalizeBibliographyCitation(bibliography), bibliography);
         assert.equal(c.buildCitationVariantsFromBibliography(bibliography).footnote, `Alex Smith, A Book, ${noteEdition} (London: Example Press, 2000).`);
+        assert.equal(c.buildCitationVariantsFromBibliography(bibliography).short, `Smith, Alex. A Book, ${noteEdition}`);
+    }
+});
+
+test('edition and optional volume remain separate, without treating titles or printings as editions', () => {
+    const { context: c } = formatter();
+    for (const volume of ['8', '40B']) {
+        const citation = c.normalizeAutoFilledCitation(`Smith, Alex. A Book. Third edition. A Commentary Series, volume ${volume}. London: Example Press, 2000.`);
+        assert.equal(c.buildCitationVariantsFromBibliography(citation).short, `Smith, Alex. A Book, 3rd ed., vol. ${volume}`);
+    }
+    for (const title of ['A Book', 'The Second Edition', 'Edition and Identity']) {
+        for (const details of ['', 'Third printing. ', 'Reprinted 2001. ']) {
+            const citation = `Smith, Alex. ${title}. ${details}London: Example Press, 2002.`;
+            assert.equal(c.buildCitationVariantsFromBibliography(citation).short, `Smith, Alex. ${title}`);
+        }
+    }
+    assert.equal(c.formatShortDisplayTitle('A Book, 2nd ed.', 'Second edition'), 'A Book, 2nd ed.');
+    assert.equal(c.formatShortDisplayTitle('The Zohar', 'Pritzker Edition', 'Pritzker Edition'),
+        'The Zohar (ספר הזהר), Pritzker Edition');
+});
+
+test('scanned edition flows through one request and manual citation changes cannot restore a removed edition', async () => {
+    for (const edition of ['Second edition', '2e édition revue', '2. Auflage', '개정판']) {
+        const { context: c, fields } = formatter();
+        const title = 'Collected Writings: A Subtitle';
+        const citation = `Smith, Alex. ${title}. ${edition}. London: Example Press, 2000.`;
+        fields.dropboxUrl.value = 'book';
+        c.showStatus = () => {};
+        c.getCitationPageNumbers = () => [1];
+        c.extractFrontMatterLines = c.renderFrontMatterImages = async () => [];
+        let requests = 0;
+        c.fetch = async () => {
+            requests++;
+            return { ok: true, json: async () => ({ source: 'ai', heading: citation, title, edition }) };
+        };
+        await c.fillCitationFromPdfIfNeeded({}, 'synthetic-password', 'book');
+        const formattedEdition = edition === 'Second edition' ? '2nd ed.' : edition;
+        assert.equal(requests, 1);
+        assert.ok(fields.citation.value.includes(formattedEdition));
+        assert.ok(fields.footnoteCitation.value.includes(formattedEdition));
+        assert.equal(fields.shortCitation.value, `Smith, Alex. ${title}, ${formattedEdition}`);
+        assert.match(fields.citationPreview.innerHTML, /<em>Collected Writings: A Subtitle<\/em>/);
+        assert.ok(fields.citationPreview.innerHTML.includes(`</em>. ${formattedEdition}`), 'edition stays outside title italics');
+        fields.citation.value = `Smith, Alex. ${title}. London: Example Press, 2000.`;
+        fields.citation.change.call(fields.citation);
+        assert.equal(fields.shortCitation.value, `Smith, Alex. ${title}`, 'removed observation cannot reappear');
+        fields.citation.value = `Smith, Alex. ${title}. Third edition. London: Example Press, 2000.`;
+        fields.citation.change.call(fields.citation);
+        assert.equal(fields.shortCitation.value, `Smith, Alex. ${title}, 3rd ed.`);
+        fields.shortCitation.value = 'My manual edition label';
+        c.fillDerivedCitationFields(citation);
+        assert.equal(fields.shortCitation.value, 'My manual edition label');
+        c.clearCitationAutoFillState();
+        assert.equal(vm.runInContext('autoFilledCitation.edition', c), undefined);
     }
 });
 
