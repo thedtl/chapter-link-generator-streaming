@@ -820,3 +820,111 @@ test('clearing italics while the scanner is in flight remains a manual choice', 
     assert.equal(c.getCitationTitleRange(fields.citation.value), null);
     assert.equal(fields.citationPreview.textContent, fields.citation.value);
 });
+
+test('mixed-case titles retain observed acronyms in every citation format', () => {
+    const { context: c } = formatter();
+    for (const title of ['The ASCA National Model', 'A Guide to the LXX', 'Reading the WORD in Context', 'ASCA LXX DNA: On AI']) {
+        const citation = `Smith, Ada. ${title}. London: Example Press, 2001.`;
+        assert.equal(c.normalizeAutoFilledCitation(citation), citation);
+        for (const variant of Object.values(c.buildCitationVariantsFromBibliography(citation))) {
+            assert.ok(variant.includes(title), variant);
+        }
+    }
+});
+
+test('reported Horsley imprints remain one publication block in footnotes', () => {
+    const { context: c } = formatter();
+    const samples = [
+        [3, 'Horsley, G. H. R., ed.', 'A Review of the Greek Inscriptions and Papyri Published in 1978',
+            'Grand Rapids, Michigan / Cambridge, U. K.', '1983', 'G. H. R. Horsley, ed.'],
+        [1, 'Horsley, G. H. R.', 'New Documents Illustrating Early Christianity: A Review of the Greek Inscriptions and Papyri published in 1976',
+            'Grand Rapids, Michigan', '1981', 'G. H. R. Horsley'],
+        [2, 'Horsley, G. H. R., ed.', 'A Review of the Greek Inscriptions and Papyri Published in 1977',
+            'Grand Rapids, Michigan / Cambridge, U. K.', '1982', 'G. H. R. Horsley, ed.'],
+    ];
+    for (const [volume, contributor, title, city, year, noteAuthor] of samples) {
+        // The user supplied these readings; this tests formatting, not their bibliographic accuracy.
+        const citation = `${contributor} ${title}. New Documents Illustrating Early Christianity, vol. ${volume}. ${city}: Wm. B. Eerdmans Publishing Co., ${year}.`;
+        assert.equal(c.normalizeAutoFilledCitation(citation), citation);
+        const variants = c.buildCitationVariantsFromBibliography(citation);
+        assert.equal(variants.footnote,
+            `${noteAuthor}, ${title}, New Documents Illustrating Early Christianity, vol. ${volume} (${volume === 1 ? 'Grand Rapids, MI' : city}: Wm. B. Eerdmans, ${year}).`);
+        assert.equal(variants.short, `${contributor} ${title}, vol. ${volume}`);
+    }
+});
+
+test('structured scan fields drive all displays and italics without reparsing punctuation', async () => {
+    const { context: c, fields } = formatter();
+    const parts = { contributor: 'Horsley, G. H. R., ed.', title: 'St. Paul, the ASCA Model, and the LXX: Readings Published in 1978',
+        responsibilityStatement: '', edition: '2nd ed.', series: 'New Documents Illustrating Early Christianity',
+        seriesNumber: 'vol. 3', city: 'Grand Rapids', publisher: 'Wm. B. Eerdmans', year: '1983' };
+    const before = JSON.stringify(parts);
+    const citation = `${parts.contributor} ${parts.title}. ${parts.edition} ${parts.series}, ${parts.seriesNumber}. ${parts.city}: ${parts.publisher}, ${parts.year}.`;
+    const firstContributor = { givenNames: 'G. H. R.', familyName: 'Horsley', suffix: '' };
+    fields.dropboxUrl.value = 'book';
+    c.showStatus = () => {};
+    c.getCitationPageNumbers = () => [1];
+    c.extractFrontMatterLines = c.renderFrontMatterImages = async () => [];
+    let requests = 0;
+    c.fetch = async () => {
+        requests++;
+        return { ok: true, json: async () => ({ source: 'ai', heading: citation, title: parts.title,
+            edition: parts.edition, firstContributor, citationParts: parts }) };
+    };
+    const manualParser = c.parseBibliographyCitation;
+    c.parseBibliographyCitation = () => assert.fail('structured metadata must not be reparsed at periods');
+    await c.fillCitationFromPdfIfNeeded({}, 'synthetic-password', 'book');
+    assert.equal(requests, 1);
+    assert.equal(JSON.stringify(parts), before);
+    assert.equal(fields.citation.value, citation);
+    assert.equal(fields.footnoteCitation.value,
+        `G. H. R. Horsley, ed., ${parts.title}, 2nd ed., ${parts.series}, vol. 3 (Grand Rapids: Wm. B. Eerdmans, 1983).`);
+    assert.equal(fields.shortCitation.value, `${parts.contributor} ${parts.title}, 2nd ed., vol. 3`);
+    assert.equal(fields.citationPreview.innerHTML,
+        `${parts.contributor} <em>${parts.title}</em>. 2nd ed. ${parts.series}, vol. 3. Grand Rapids: Wm. B. Eerdmans, 1983.`);
+    c.parseBibliographyCitation = manualParser;
+    fields.citation.value = 'Horsley, G. H. R., ed. A Manually Corrected Title. London: Wm. B. Eerdmans, 1990.';
+    fields.citation.input();
+    fields.citation.change.call(fields.citation);
+    assert.equal(fields.footnoteCitation.value, 'G. H. R. Horsley, ed., A Manually Corrected Title (London: Wm. B. Eerdmans, 1990).');
+    assert.equal(fields.shortCitation.value, 'Horsley, G. H. R., ed. A Manually Corrected Title');
+    fields.footnoteCitation.value = 'My manual footnote';
+    fields.shortCitation.value = 'My manual short line';
+    c.fillDerivedCitationFields(fields.citation.value);
+    assert.equal(fields.footnoteCitation.value, 'My manual footnote');
+    assert.equal(fields.shortCitation.value, 'My manual short line');
+    assert.equal(requests, 1);
+});
+
+test('legacy scanned acronym titles still receive their exact italic span', async () => {
+    const { context: c, fields } = formatter();
+    fields.dropboxUrl.value = 'book';
+    c.showStatus = () => {};
+    c.getCitationPageNumbers = () => [1];
+    c.extractFrontMatterLines = c.renderFrontMatterImages = async () => [];
+    const title = 'The ASCA National Model: Reading the LXX';
+    c.requestHeadingSuggestion = async () => ({ source: 'ai', title,
+        heading: `Smith, Ada. ${title}. London: Example Press, 2001.` });
+    await c.fillCitationFromPdfIfNeeded({}, 'synthetic-password', 'book');
+    assert.ok(fields.citationPreview.innerHTML.includes(`<em>${title}</em>`));
+});
+
+
+test('structured series numbers and title/publisher abbreviations keep their observed boundaries', () => {
+    const { context: c } = formatter();
+    const base = { contributor: 'Smith, Ada', title: 'The ASCA Model in the U.S. and U.K.',
+        responsibilityStatement: '', edition: '', city: 'New York', publisher: 'St. Martin’s Press', year: '2001' };
+    for (const [series, seriesNumber, expected] of [
+        ['Anchor Bible', '40B', 'Anchor Bible 40B'],
+        ['Anchor Bible', '25', 'Anchor Bible 25'],
+        ['Anchor Bible', 'IV', 'Anchor Bible IV'],
+        ['New Documents Illustrating Early Christianity', 'vol. 3', 'New Documents Illustrating Early Christianity, vol. 3'],
+    ]) {
+        const parts = {...base, series, seriesNumber};
+        const before = JSON.stringify(parts);
+        const variants = c.buildCitationVariantsFromParts(parts);
+        assert.equal(variants.footnote, `Ada Smith, ${base.title}, ${expected} (New York: St. Martin’s Press, 2001).`);
+        assert.ok(variants.short.includes(base.title));
+        assert.equal(JSON.stringify(parts), before);
+    }
+});

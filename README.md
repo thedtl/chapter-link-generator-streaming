@@ -162,3 +162,13 @@ escaped title-span formatter as the copied HTML. It updates on typing, scan
 results, title selection/clearing and New Book, before any links are generated.
 It loads no PDF and makes no request. Update HTML still refreshes generated
 parts; Copy also applies pending edits. 40 generator checks pass.
+
+## Shared citation fields — 2026-11-30
+
+New scans use the Worker's `citationParts` for bibliography, footnote, Short Display
+and exact title italics. Periods in names, titles and publishers are not field
+boundaries. Acronyms in mixed-case titles retain their capitals. Editing the citation
+stops using old structured fields; manual derived-line edits remain authoritative.
+Legacy/manual imprint parsing keeps the whole place/publisher/year block together.
+51 offline citation/range tests pass, including all three supplied Horsley examples;
+these test formatting and handoff, not fresh metadata-reading accuracy.

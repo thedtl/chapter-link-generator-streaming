@@ -772,6 +772,7 @@
                     title: typeof data.title === 'string' ? data.title.trim() : '',
                     edition: typeof data.edition === 'string' ? data.edition.trim() : '',
                     firstContributor: data.firstContributor || null,
+                    citationParts: data.citationParts || null,
                     source: data.source || 'worker',
                     note: data.note || ''
                 };
@@ -811,13 +812,17 @@
                     return citationInput.value.trim();
                 }
                 const suggestion = workerSuggestion.source === 'ai' ? workerSuggestion.heading : '';
+                const parts = observedCitationParts(workerSuggestion.citationParts);
 
                 if (suggestion) {
-                    const citation = normalizeAutoFilledCitation(suggestion, workerSuggestion.firstContributor);
+                    // The Worker assembled these observed fields. Do not parse their
+                    // periods again or change the title before locating its italics.
+                    const citation = parts ? cleanCitationText(suggestion)
+                        : normalizeAutoFilledCitation(suggestion, workerSuggestion.firstContributor);
                     citationInput.value = citation;
-                    markCitationAutoFilled(citation, sourceKey, workerSuggestion.firstContributor, workerSuggestion.edition);
+                    markCitationAutoFilled(citation, sourceKey, workerSuggestion.firstContributor, workerSuggestion.edition, parts);
                     if (titleRevision === citationTitleRevision) {
-                        setScannedCitationTitle(citation, workerSuggestion.title, sourceKey);
+                        setScannedCitationTitle(citation, parts ? parts.title : formatFormalCitationTitle(workerSuggestion.title || ''), sourceKey);
                     }
                     updateCitationHtmlState();
                     fillDerivedCitationFields(citation);
@@ -840,8 +845,8 @@
             return fallbackCitation;
         }
 
-        function markCitationAutoFilled(citation, sourceKey, firstContributor = null, edition = '') {
-            autoFilledCitation = { value: citation, sourceKey, firstContributor, edition };
+        function markCitationAutoFilled(citation, sourceKey, firstContributor = null, edition = '', citationParts = null) {
+            autoFilledCitation = { value: citation, sourceKey, firstContributor, edition, citationParts };
         }
 
         function clearCitationAutoFillState() {
@@ -1506,7 +1511,9 @@
             const shortInput = document.getElementById('shortCitation');
             const observed = autoFilledCitation.sourceKey === document.getElementById('dropboxUrl').value.trim()
                 ? autoFilledCitation : {};
-            const variants = buildCitationVariantsFromBibliography(bibliography, observed.firstContributor, observed.edition);
+            const variants = observed.value === bibliography && observed.citationParts
+                ? buildCitationVariantsFromParts(observed.citationParts, observed.firstContributor)
+                : buildCitationVariantsFromBibliography(bibliography, observed.firstContributor, observed.edition);
 
             if ((!footnoteInput.value.trim() || footnoteInput.value === autoFilledDerivedCitations.footnote) && variants.footnote) {
                 footnoteInput.value = variants.footnote;
@@ -1517,6 +1524,31 @@
                 shortInput.value = variants.short;
                 autoFilledDerivedCitations.short = variants.short;
             }
+        }
+
+        function observedCitationParts(value) {
+            const keys = ['contributor', 'title', 'responsibilityStatement', 'edition',
+                'series', 'seriesNumber', 'city', 'publisher', 'year'];
+            if (!value || !keys.every(key => typeof value[key] === 'string') || !value.title.trim()) return null;
+            return Object.fromEntries(keys.map(key => [key, cleanCitationText(value[key])]));
+        }
+
+        function buildCitationVariantsFromParts(parts, firstContributor = null) {
+            // Field boundaries come from the scan, not dots inside initials,
+            // titles, publisher abbreviations, or a year in the subtitle.
+            const edition = normalizeFormalEditionDetail(parts.edition);
+            const bareSeriesNumber = /^[\p{L}\p{N}]+(?:[–-][\p{L}\p{N}]+)*$/u.test(parts.seriesNumber);
+            const series = [parts.series, parts.seriesNumber].filter(Boolean).join(bareSeriesNumber ? ' ' : ', ');
+            const imprint = [[parts.city, parts.publisher].filter(Boolean).join(': '), parts.year]
+                .filter(Boolean).join(', ');
+            const body = [bibliographyAuthorsToFootnote(parts.contributor, firstContributor), parts.title,
+                normalizeFootnoteResponsibilityPhrase(parts.responsibilityStatement), edition, series]
+                .filter(Boolean).join(', ');
+            const shortTitle = [parts.title, edition, normalizeVolumeMarker(parts.seriesNumber)].filter(Boolean).join(', ');
+            return {
+                footnote: punctuateCitation(body + (imprint ? ' (' + imprint + ')' : '')),
+                short: [formatShortDisplayCreators(parts.contributor, firstContributor), shortTitle].filter(Boolean).join('. ')
+            };
         }
 
         function buildCitationVariantsFromBibliography(bibliography, firstContributor = null, edition = '') {
@@ -2385,11 +2417,16 @@
                 return { details: '', imprint: '' };
             }
 
-            const last = sentences[sentences.length - 1];
-            if (looksLikePublicationImprint(last)) {
+            // Keep the place: publisher, year block together even when an
+            // abbreviation inside the publisher was split at a full stop.
+            const colonIndex = sentences.findLastIndex(sentence => sentence.includes(':'));
+            const startsAt = colonIndex >= 0 && looksLikePublicationImprint(sentences.slice(colonIndex).join('. '))
+                ? colonIndex : sentences.length - 1;
+            const imprint = sentences.slice(startsAt).join('. ');
+            if (looksLikePublicationImprint(imprint)) {
                 return {
-                    details: sentences.slice(0, -1).join(', '),
-                    imprint: last
+                    details: sentences.slice(0, startsAt).join(', '),
+                    imprint
                 };
             }
 
@@ -2633,19 +2670,14 @@
             const cleaned = moveTrailingNonLatinTitleTranslationIntoBrackets(
                 mergeSplitNonLatinTitleTranslations(trimTerminalPunctuation(title))
             );
-            if (isMostlyAllCaps(cleaned) && looksLikeNonEnglishSentenceStyleTitle(cleaned)) {
+            const allCaps = isMostlyAllCaps(cleaned) && !/\p{Ll}/u.test(cleaned);
+            if (allCaps && looksLikeNonEnglishSentenceStyleTitle(cleaned)) {
                 return sentenceCaseTitleText(cleaned);
             }
-            if (looksLikeNonEnglishTitleCaseDrift(cleaned)) {
-                return sentenceCaseTitleText(cleaned);
-            }
-            if (isMostlyAllCaps(cleaned)) {
+            if (allCaps) {
                 return headlineCaseText(cleaned);
             }
-            return cleanCitationText(cleaned.replace(/\b[\p{Lu}][\p{Lu}'’-]{2,}\b/gu, word => {
-                if (/^(II|III|IV|IX|VI|VII|VIII|USA|UK|US|PDF|ISBN)$/u.test(word)) return word;
-                return word.charAt(0).toLocaleUpperCase('en') + word.slice(1).toLocaleLowerCase('en');
-            }));
+            return cleaned; // Preserve observed acronyms and emphasis in mixed-case titles.
         }
 
         function looksLikeNonEnglishSentenceStyleTitle(text) {
