@@ -1257,7 +1257,7 @@
 
             const match = cleaned.match(/^(.*?)\b(by|par)\b\s+(.+)$/i);
             if (!match) {
-                return sentenceCaseText(cleaned);
+                return cleaned;
             }
 
             const role = sentenceCaseText(match[1]);

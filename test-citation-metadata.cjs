@@ -99,6 +99,18 @@ test('composite scholarly responsibilities are neither translator-only nor disca
     assert.equal(c.parseBibliographyCitation(titleFirst).authorText, '');
 });
 
+test('responsibilities without by or par preserve proper names, initials and compound surnames', () => {
+    const { context: c } = formatter();
+    for (const credit of ['Volume editor S. Dean McBride Jr.', 'Introduction: Jean-Pierre van den Berg', 'Notes: María del Carmen García-López']) {
+        assert.equal(c.normalizeResponsibilityStatement(credit), credit);
+        const parts = { contributor: 'Smith, Ada', title: 'Collected Texts', responsibilityStatement: credit,
+            edition: '', series: '', seriesNumber: '', city: 'London', publisher: 'Example Press', year: '2000' };
+        const before = JSON.stringify(parts);
+        assert.ok(c.buildCitationVariantsFromParts(parts).footnote.includes(credit));
+        assert.equal(JSON.stringify(parts), before);
+    }
+});
+
 test('explicit commentary and compound contributor roles retain their meaning', () => {
     const { context: c } = formatter();
     for (const [role, expected] of [['commentator', 'comm.'], ['translator and commentator', 'trans. and comm.'], ['commentator and translator', 'comm. and trans.'], ['trans. and comm.', 'trans. and comm.']]) {
