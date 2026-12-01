@@ -908,6 +908,46 @@ test('structured scan fields drive all displays and italics without reparsing pu
     assert.equal(requests, 1);
 });
 
+test('corrected structured titles and subtitles retain their casing, acronyms and full italic span', async () => {
+    // Formatted Worker replies: transport/display checks, not fresh page readings.
+    for (const [familyName, givenNames, title] of [
+        ['Tamez', 'Elsa', 'The Amnesty of Grace: Justification by Faith from a Latin American Perspective'],
+        ['Smith', 'Ada', 'The ASCA National Model: A Guide to the LXX'],
+    ]) {
+        const { context: c, fields } = formatter();
+        const contributor = `${familyName}, ${givenNames}`;
+        const citation = `${contributor}. ${title}.`;
+        const parts = { contributor, title, responsibilityStatement: '', edition: '',
+            series: '', seriesNumber: '', city: '', publisher: '', year: '' };
+        fields.dropboxUrl.value = 'book';
+        c.showStatus = () => {};
+        c.getCitationPageNumbers = () => [1];
+        c.extractFrontMatterLines = c.renderFrontMatterImages = async () => [];
+        let requests = 0;
+        c.fetch = async () => {
+            requests++;
+            return { ok: true, json: async () => ({ source: 'ai', heading: citation, title,
+                firstContributor: { givenNames, familyName, suffix: '' }, citationParts: parts }) };
+        };
+        await c.fillCitationFromPdfIfNeeded({}, 'synthetic-password', 'book');
+        assert.equal(fields.citation.value, citation);
+        assert.equal(fields.footnoteCitation.value, `${givenNames} ${familyName}, ${title}.`);
+        assert.equal(fields.shortCitation.value, `${contributor}. ${title}`);
+        assert.equal(fields.citationPreview.innerHTML, `${contributor}. <em>${title}</em>.`);
+        assert.equal(parts.title, title);
+        const manual = `${contributor}. My Manual TITLE: Keep ASCA and LXX.`;
+        fields.citation.value = manual;
+        fields.citation.input();
+        fields.footnoteCitation.value = 'My Manual Footnote: ASCA and LXX';
+        fields.shortCitation.value = 'My Manual Short Display';
+        await c.fillCitationFromPdfIfNeeded({}, 'synthetic-password', 'book');
+        assert.equal(fields.citation.value, manual);
+        assert.equal(fields.footnoteCitation.value, 'My Manual Footnote: ASCA and LXX');
+        assert.equal(fields.shortCitation.value, 'My Manual Short Display');
+        assert.equal(requests, 1);
+    }
+});
+
 test('legacy scanned acronym titles still receive their exact italic span', async () => {
     const { context: c, fields } = formatter();
     fields.dropboxUrl.value = 'book';
