@@ -167,7 +167,7 @@ parts; Copy also applies pending edits. 40 generator checks pass.
 
 New scans use the Worker's `citationParts` for bibliography, footnote, Short Display
 and exact title italics. Periods in names, titles and publishers are not field
-boundaries. Acronyms in mixed-case titles retain their capitals. Editing the citation
+boundaries. The Worker preserves observed acronyms, not uppercase emphasis. Editing the citation
 stops using old structured fields; manual derived-line edits remain authoritative.
 Legacy/manual imprint parsing keeps the whole place/publisher/year block together.
 51 offline citation/range tests pass, including all three supplied Horsley examples;

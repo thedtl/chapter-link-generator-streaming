@@ -833,7 +833,7 @@ test('clearing italics while the scanner is in flight remains a manual choice', 
     assert.equal(fields.citationPreview.textContent, fields.citation.value);
 });
 
-test('mixed-case titles retain observed acronyms in every citation format', () => {
+test('legacy and manual titles retain mixed-case capitals without scanner acronym evidence', () => {
     const { context: c } = formatter();
     for (const title of ['The ASCA National Model', 'A Guide to the LXX', 'Reading the WORD in Context', 'ASCA LXX DNA: On AI']) {
         const citation = `Smith, Ada. ${title}. London: Example Press, 2001.`;
@@ -910,12 +910,14 @@ test('structured scan fields drive all displays and italics without reparsing pu
 
 test('corrected structured titles and subtitles retain their casing, acronyms and full italic span', async () => {
     // Formatted Worker replies: transport/display checks, not fresh page readings.
-    for (const [familyName, givenNames, title] of [
+    for (const [familyName, givenNames, title, coauthor = ''] of [
         ['Tamez', 'Elsa', 'The Amnesty of Grace: Justification by Faith from a Latin American Perspective'],
         ['Smith', 'Ada', 'The ASCA National Model: A Guide to the LXX'],
+        ['Homan', 'David', 'Orchestrating Connection: How to Build Purposeful Community in a Tribal World', 'Noah Askin'],
     ]) {
         const { context: c, fields } = formatter();
-        const contributor = `${familyName}, ${givenNames}`;
+        const contributor = `${familyName}, ${givenNames}${coauthor ? ', and ' + coauthor : ''}`;
+        const footnoteContributors = `${givenNames} ${familyName}${coauthor ? ' and ' + coauthor : ''}`;
         const citation = `${contributor}. ${title}.`;
         const parts = { contributor, title, responsibilityStatement: '', edition: '',
             series: '', seriesNumber: '', city: '', publisher: '', year: '' };
@@ -931,7 +933,7 @@ test('corrected structured titles and subtitles retain their casing, acronyms an
         };
         await c.fillCitationFromPdfIfNeeded({}, 'synthetic-password', 'book');
         assert.equal(fields.citation.value, citation);
-        assert.equal(fields.footnoteCitation.value, `${givenNames} ${familyName}, ${title}.`);
+        assert.equal(fields.footnoteCitation.value, `${footnoteContributors}, ${title}.`);
         assert.equal(fields.shortCitation.value, `${contributor}. ${title}`);
         assert.equal(fields.citationPreview.innerHTML, `${contributor}. <em>${title}</em>.`);
         assert.equal(parts.title, title);
