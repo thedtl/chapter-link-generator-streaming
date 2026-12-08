@@ -1055,3 +1055,46 @@ test('unresolved publisher note stays outside an editable citation with no city 
     assert.equal(fields.citation.value, manual);
     assert.equal(requests, 1);
 });
+
+for (const [contributor, title, publisher, firstContributor, noteContributor] of [
+    ['Frederiks, Martha T., Clinton Bennett, Luis Bernabé Pons, John Chesworth, Stanisław Grodź, Douglas Pratt, and David Thomas, eds.',
+        'Christian–Muslim Relations: Primary Sources, Volume 2, 1500–1700', 'Bloomsbury Academic',
+        { givenNames: 'Martha T.', familyName: 'Frederiks', suffix: '' }, 'Martha T. Frederiks et al., eds.'],
+    ['SBL', 'Reading the LXX', 'SBL Press', null, 'SBL'],
+    ['ASCA', 'The ASCA National Model', 'IVP Academic', null, 'ASCA'],
+    ['Smith, J.', 'Reading the LXX', 'Wm. B. Eerdmans',
+        { givenNames: 'J.', familyName: 'Smith', suffix: '' }, 'J. Smith'],
+]) test(`normalized structured publisher and contributors reach every display: ${publisher}`, async () => {
+    // Worker-formatted observations test transport/display, not fresh image recognition.
+    const { context: c, fields } = formatter();
+    const parts = { contributor, title, responsibilityStatement: '', edition: '',
+        series: '', seriesNumber: '', city: 'London', publisher, year: '2023' };
+    const before = JSON.stringify(parts);
+    const authorPrefix = contributor.endsWith('.') ? contributor : contributor + '.';
+    const citation = `${authorPrefix} ${title}. London: ${publisher}, 2023.`;
+    fields.dropboxUrl.value = 'book';
+    c.showStatus = () => {};
+    c.getCitationPageNumbers = () => [1];
+    c.extractFrontMatterLines = c.renderFrontMatterImages = async () => [];
+    let requests = 0;
+    c.requestHeadingSuggestion = async () => {
+        requests++;
+        return { source: 'ai', heading: citation, title, citationParts: parts, firstContributor };
+    };
+    await c.fillCitationFromPdfIfNeeded({}, 'synthetic-password', 'book');
+    assert.equal(fields.citation.value, citation);
+    assert.equal(fields.footnoteCitation.value, `${noteContributor}, ${title} (London: ${publisher}, 2023).`);
+    assert.equal(fields.shortCitation.value, `${authorPrefix} ${title}`);
+    assert.equal(fields.citationPreview.innerHTML, `${authorPrefix} <em>${title}</em>. London: ${publisher}, 2023.`);
+    assert.equal(JSON.stringify(parts), before);
+    const manual = citation.replace(publisher, 'My Manual PUBLISHER');
+    fields.citation.value = manual; fields.citation.input();
+    fields.footnoteCitation.value = 'My Manual FOOTNOTE';
+    fields.shortCitation.value = 'My Manual SHORT';
+    await c.fillCitationFromPdfIfNeeded({}, 'synthetic-password', 'book');
+    assert.equal(fields.citation.value, manual);
+    assert.equal(fields.footnoteCitation.value, 'My Manual FOOTNOTE');
+    assert.equal(fields.shortCitation.value, 'My Manual SHORT');
+    assert.equal(JSON.stringify(parts), before, 'manual overrides must not change scanner fields');
+    assert.equal(requests, 1, 'manual corrections must not trigger another scan');
+});

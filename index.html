@@ -1547,7 +1547,7 @@
             const shortTitle = [parts.title, edition, normalizeVolumeMarker(parts.seriesNumber)].filter(Boolean).join(', ');
             return {
                 footnote: punctuateCitation(body + (imprint ? ' (' + imprint + ')' : '')),
-                short: [formatShortDisplayCreators(parts.contributor, firstContributor), shortTitle].filter(Boolean).join('. ')
+                short: [trimTerminalPunctuation(parts.contributor), shortTitle].filter(Boolean).join('. ')
             };
         }
 
