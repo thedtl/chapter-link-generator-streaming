@@ -1013,6 +1013,7 @@ test('structured series numbers and title/publisher abbreviations keep their obs
         ['Anchor Bible', '40B', 'Anchor Bible 40B'],
         ['Anchor Bible', '25', 'Anchor Bible 25'],
         ['Anchor Bible', 'IV', 'Anchor Bible IV'],
+        ['Septuagint and Cognate Studies', 'no. 2', 'Septuagint and Cognate Studies, no. 2'],
         ['New Documents Illustrating Early Christianity', 'vol. 3', 'New Documents Illustrating Early Christianity, vol. 3'],
     ]) {
         const parts = {...base, series, seriesNumber};
@@ -1022,4 +1023,35 @@ test('structured series numbers and title/publisher abbreviations keep their obs
         assert.ok(variants.short.includes(base.title));
         assert.equal(JSON.stringify(parts), before);
     }
+});
+
+test('unresolved publisher note stays outside an editable citation with no city placeholder', async () => {
+    const { context: c, fields } = formatter();
+    const parts = { contributor: 'Editor, Eve, ed.', title: '1972 Proceedings',
+        responsibilityStatement: '', edition: '', series: 'A Series', seriesNumber: 'no. 2',
+        city: '', publisher: '', year: '1972' };
+    const citation = 'Editor, Eve, ed. 1972 Proceedings. A Series, no. 2. 1972.';
+    fields.dropboxUrl.value = 'book';
+    c.showStatus = () => {};
+    c.getCitationPageNumbers = () => [1];
+    c.extractFrontMatterLines = c.renderFrontMatterImages = async () => [];
+    let requests = 0;
+    c.requestHeadingSuggestion = async () => {
+        requests++;
+        return { source: 'ai', heading: citation, title: parts.title, citationParts: parts,
+            firstContributor: { givenNames: 'Eve', familyName: 'Editor', suffix: '' },
+            note: 'Publisher not established from the scanned pages; review this field.' };
+    };
+    await c.fillCitationFromPdfIfNeeded({}, 'synthetic-password', 'book');
+    assert.equal(fields.citation.value, citation);
+    assert.equal(fields.footnoteCitation.value, 'Eve Editor, ed., 1972 Proceedings, A Series, no. 2 (1972).');
+    assert.equal(fields.shortCitation.value, 'Editor, Eve, ed. 1972 Proceedings');
+    assert.match(fields.citationSuggestionNote.textContent, /Publisher not established/);
+    assert.doesNotMatch(fields.citationPreview.innerHTML, /not established|n\.p\./);
+    const manual = citation.replace('no. 2. 1972.', 'no. 2. Example Press, 1972.');
+    fields.citation.value = manual;
+    fields.citation.input();
+    await c.fillCitationFromPdfIfNeeded({}, 'synthetic-password', 'book');
+    assert.equal(fields.citation.value, manual);
+    assert.equal(requests, 1);
 });
