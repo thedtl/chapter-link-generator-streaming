@@ -30,6 +30,11 @@ Run the focused, PDF-free range checks with `node --test test-chapter-ranges.cjs
 
 ## Citation formatting
 
+Capitalization release (2026-12-08): generator source `2e209ef` is published and
+byte-matches GitHub Pages. All 59 checks pass. Structured Short Display preserves
+the scanner's normalized names/acronyms instead of applying a second casing pass;
+manual citations remain unchanged. The existing Worker and reader URLs are retained.
+
 Edition retention: Short Display now keeps the observed edition alongside the
 title and optional volume, matching the full bibliography and footnote. English
 edition phrases use the existing CMS abbreviations; the same scan supplies other
