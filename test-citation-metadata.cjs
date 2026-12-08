@@ -963,6 +963,47 @@ test('legacy scanned acronym titles still receive their exact italic span', asyn
     assert.ok(fields.citationPreview.innerHTML.includes(`<em>${title}</em>`));
 });
 
+test('language-aware titles and series retain their casing across displays and manual edits', async () => {
+    // Worker-formatted observations: this checks the handoff, not fresh image recognition.
+    for (const [title, series] of [
+        ['Biblical Counseling and the Psychologies', 'Critical Issues in Biblical Counseling'],
+        ['Reading the LXX', 'ASCA Studies in the LXX'],
+        ['Early Christian Texts', 'WUNT'],
+        ['La Bible à Paris: Une lecture de Jean', 'Études bibliques'],
+        ['Die Bibel in Berlin: Eine Einführung in das Neue Testament', 'Studien zum Neuen Testament'],
+    ]) {
+        const { context: c, fields } = formatter();
+        const parts = { contributor: 'Baker, Ernie', title,
+            responsibilityStatement: '', edition: '', series, seriesNumber: '',
+            city: 'Wapwallopen', publisher: 'Shepherd Press', year: '2023' };
+        const citation = `${parts.contributor}. ${parts.title}. ${series}. Wapwallopen: Shepherd Press, 2023.`;
+        fields.dropboxUrl.value = 'book';
+        c.showStatus = () => {};
+        c.getCitationPageNumbers = () => [1];
+        c.extractFrontMatterLines = c.renderFrontMatterImages = async () => [];
+        let requests = 0;
+        c.requestHeadingSuggestion = async () => {
+            requests++;
+            return { source: 'ai', heading: citation, title: parts.title, citationParts: parts,
+                firstContributor: { givenNames: 'Ernie', familyName: 'Baker', suffix: '' } };
+        };
+        await c.fillCitationFromPdfIfNeeded({}, 'synthetic-password', 'book');
+        assert.equal(fields.citation.value, citation);
+        assert.equal(fields.footnoteCitation.value,
+            `Ernie Baker, ${parts.title}, ${series} (Wapwallopen: Shepherd Press, 2023).`);
+        assert.equal(fields.shortCitation.value, `${parts.contributor}. ${parts.title}`);
+        assert.equal(fields.citationPreview.innerHTML,
+            `${parts.contributor}. <em>${parts.title}</em>. ${series}. Wapwallopen: Shepherd Press, 2023.`);
+        const manual = citation.replace(series, 'My Manual SERIES');
+        fields.citation.value = manual;
+        fields.citation.input();
+        await c.fillCitationFromPdfIfNeeded({}, 'synthetic-password', 'book');
+        assert.equal(fields.citation.value, manual);
+        assert.equal(requests, 1, 'manual series edits must not trigger another scan');
+        assert.equal(parts.series, series, 'manual editing must not mutate the observed fields');
+    }
+});
+
 
 test('structured series numbers and title/publisher abbreviations keep their observed boundaries', () => {
     const { context: c } = formatter();
